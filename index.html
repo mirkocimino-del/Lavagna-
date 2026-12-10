@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Lavagna Tutor IA — Mobile & Tablet</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      overscroll-behavior: none;
+      -webkit-user-select: none;
+      user-select: none;
+      background: #f8fafc;
+      height: 100dvh;
+      width: 100vw;
+    }
+    #viewport {
+      touch-action: none;
+      -webkit-touch-callout: none;
+    }
+    .board-grid {
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1.25px, transparent 1.25px);
+      background-size: 26px 26px;
+    }
+    .step-card {
+      transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease, box-shadow 0.3s ease;
+    }
+    .step-card.active-card {
+      box-shadow: 0 18px 40px -10px rgba(37, 99, 235, 0.28), 0 0 0 2.5px #3b82f6;
+    }
+    .draw-arrow {
+      stroke-dasharray: 1000;
+      stroke-dashoffset: 1000;
+      animation: dashDraw 1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes dashDraw { to { stroke-dashoffset: 0; } }
+    @keyframes pulsePin {
+      0%, 100% { transform: scale(1); opacity: 0.95; }
+      50% { transform: scale(1.25); opacity: 0.65; }
+    }
+    .callout-pin { animation: pulsePin 1.8s infinite ease-in-out; }
+    .laser-dot {
+      pointer-events: none;
+      position: fixed;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: rgba(239, 68, 68, 0.85);
+      box-shadow: 0 0 14px 4px rgba(239, 68, 68, 0.6);
+      transform: translate(-50%, -50%);
+      z-index: 9999;
+      display: none;
+    }
+  </style>
+</head>
+<body class="flex flex-col text-slate-800">
+
+  <div id="laserDot" class="laser-dot"></div>
+
+  <!-- Barra Superiore Adattiva -->
+  <header class="min-h-13 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 z-30 shadow-xs">
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="w-8 h-8 shrink-0 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-xs">IA</div>
+      <div class="truncate">
+        <h1 class="text-xs sm:text-sm font-bold text-slate-900 truncate">Lavagna Tutor IA</h1>
+        <p id="engineStatusText" class="text-[10px] sm:text-[11px] text-slate-500 truncate">Motore Locale Pronto</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <select id="engineSelector" class="hidden sm:block text-xs bg-slate-100 border border-slate-200 rounded-lg px-2 py-1.5 font-medium text-slate-700">
+        <option value="auto">Motore: Automatico</option>
+        <option value="chrome_ai">Chrome IA (Gemini Nano)</option>
+        <option value="webllm">WebLLM (WebGPU)</option>
+        <option value="semantic">Semantico Istantaneo</option>
+      </select>
+
+      <button onclick="openInputModal()" class="text-xs bg-blue-600 active:bg-blue-700 text-white px-3 py-2 rounded-xl font-semibold shadow-xs">
+        + Nuovo / PDF
+      </button>
+    </div>
+  </header>
+
+  <!-- Area Lavagna Infinita Touch -->
+  <main id="viewport" class="flex-1 relative overflow-hidden board-grid">
+    <div id="boardWorld" class="absolute top-0 left-0 origin-top-left" style="width: 6000px; height: 5000px; transform: translate(0px, 0px) scale(1);">
+      <svg id="arrowsLayer" class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 6000 5000">
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6" />
+          </marker>
+        </defs>
+      </svg>
+      <div id="cardsLayer" class="absolute inset-0 w-full h-full"></div>
+      <svg id="userDrawLayer" class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 6000 5000"></svg>
+    </div>
+
+    <!-- Sottotitoli Tutor Vocale -->
+    <div id="subtitleBox" class="hidden absolute top-3 left-1/2 -translate-x-1/2 max-w-xl w-[94%] bg-slate-900/92 backdrop-blur text-white px-4 py-2.5 rounded-2xl shadow-xl z-20 border border-slate-700/60">
+      <div class="flex items-center justify-between mb-0.5">
+        <span class="text-[10px] uppercase tracking-wider font-bold text-blue-400 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-blue-400 animate-ping"></span> Tutor Vocale
+        </span>
+        <span id="stepCounterBadge" class="text-[11px] text-slate-400 font-mono">1/1</span>
+      </div>
+      <p id="subtitleText" class="text-xs sm:text-sm leading-relaxed text-slate-100"></p>
+    </div>
+
+    <!-- Zoom Rapido -->
+    <div class="absolute right-3 top-3 flex flex-col gap-1 bg-white/95 backdrop-blur p-1 rounded-xl border border-slate-200 shadow-sm z-20">
+      <button onclick="zoomBy(0.18)" class="w-8 h-8 rounded-lg active:bg-slate-100 font-bold text-slate-700">+</button>
+      <button onclick="zoomBy(-0.18)" class="w-8 h-8 rounded-lg active:bg-slate-100 font-bold text-slate-700">−</button>
+      <button onclick="resetCamera()" class="w-8 h-8 rounded-lg active:bg-slate-100 text-xs font-semibold text-slate-600">⌂</button>
+    </div>
+
+    <!-- Barra Strumenti Mobile/iPad in Basso -->
+    <div class="absolute bottom-3 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur border border-slate-200 px-2.5 py-1.5 rounded-2xl shadow-xl flex items-center justify-center gap-1.5 z-30 max-w-[96vw] overflow-x-auto">
+      <button onclick="prevStep()" class="px-2 py-1.5 rounded-lg active:bg-slate-100 text-xs font-bold text-slate-700">⏮</button>
+      <button id="btnPlayPause" onclick="togglePlayPause()" class="px-3 py-1.5 rounded-xl bg-blue-600 active:bg-blue-700 text-white text-xs font-bold shrink-0">
+        ▶ Avvia
+      </button>
+      <button onclick="nextStep()" class="px-2 py-1.5 rounded-lg active:bg-slate-100 text-xs font-bold text-slate-700">⏭</button>
+
+      <div class="h-5 w-px bg-slate-200 mx-0.5 shrink-0"></div>
+
+      <button id="toolPan" onclick="setTool('pan')" class="tool-btn px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold shrink-0">✋</button>
+      <button id="toolPen" onclick="setTool('pen')" class="tool-btn px-2.5 py-1.5 rounded-lg text-slate-700 text-xs font-semibold shrink-0">✏️</button>
+      <button id="toolLaser" onclick="setTool('laser')" class="tool-btn px-2.5 py-1.5 rounded-lg text-slate-700 text-xs font-semibold shrink-0">🔴</button>
+      <button onclick="clearUserDrawings()" class="px-2 py-1.5 rounded-lg text-slate-600 text-xs shrink-0">🧹</button>
+
+      <div class="h-5 w-px bg-slate-200 mx-0.5 shrink-0"></div>
+
+      <button onclick="openAskModal()" class="px-2.5 py-1.5 rounded-xl bg-amber-500 active:bg-amber-600 text-white text-xs font-bold shrink-0">
+        ✋ Chiedi
+      </button>
+    </div>
+  </main>
+
+  <!-- Modale Input Argomento / File PDF -->
+  <div id="inputModal" class="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 max-h-[92dvh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">Carica PDF, Appunti o Argomento</h2>
+          <p class="text-[11px] text-slate-500">Elaborazione locale su iPhone, iPad e PC.</p>
+        </div>
+        <button onclick="closeInputModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 text-lg font-bold">&times;</button>
+      </div>
+
+      <label class="block border-2 border-dashed border-slate-300 active:border-blue-500 rounded-xl p-3.5 text-center cursor-pointer bg-slate-50 mb-3">
+        <input type="file" id="fileInput" accept=".pdf,.txt,.md,application/pdf,text/plain" class="hidden" onchange="handleFileUpload(event)" />
+        <p class="text-xs font-semibold text-slate-700">📄 Tocca per scegliere un file <span class="text-blue-600">PDF o TXT</span></p>
+        <p id="fileStatus" class="text-[11px] text-slate-500 mt-1">Lettura locale istantanea sul dispositivo.</p>
+      </label>
+
+      <textarea id="sourceTextarea" rows="5" class="w-full border border-slate-300 rounded-xl p-3 text-sm focus:outline-none focus:border-blue-500" placeholder="Incolla qui gli appunti o scrivi l'argomento da spiegare..."></textarea>
+
+      <div id="generationProgress" class="hidden mt-3">
+        <div class="flex justify-between text-xs font-medium text-blue-700 mb-1">
+          <span id="progressLabel">Costruzione schemi...</span>
+          <span id="progressPercent">40%</span>
+        </div>
+        <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+          <div id="progressBar" class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: 40%"></div>
+        </div>
+      </div>
+
+      <div class="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+        <button onclick="loadDemoLesson()" class="text-xs bg-slate-100 active:bg-slate-200 text-slate-700 px-3.5 py-2.5 rounded-xl font-semibold">
+          ▶ Prova Lezione Demo
+        </button>
+        <button onclick="startAutomaticLesson()" class="bg-blue-600 active:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-md">
+          ✨ Elabora e Spiega
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Domanda -->
+  <div id="askModal" class="hidden fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-4 shadow-2xl border border-slate-200">
+      <h3 class="text-base font-bold text-slate-900 mb-1">✋ Fai una domanda al Tutor</h3>
+      <p class="text-xs text-slate-500 mb-3">Il tutor risponderà a voce e aggiungerà un post-it sulla lavagna.</p>
+      <div class="flex gap-2 mb-3">
+        <input id="questionInput" type="text" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm" placeholder="Scrivi qui il tuo dubbio..." />
+        <button id="btnMic" onclick="startVoiceQuestion()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">🎙️</button>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeAskModal()" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600">Chiudi</button>
+        <button onclick="submitQuestion()" class="px-4 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold">Chiedi</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const state = {
+      steps: [],
+      currentStepIndex: -1,
+      isPlaying: false,
+      sourceDocument: "",
+      chromeAIAvailable: false,
+      camera: { x: 20, y: 80, scale: 0.9 },
+      tool: 'pan',
+      pointers: new Map(),
+      lastPinchDist: null,
+      dragStart: { x: 0, y: 0 },
+      currentPolyline: null,
+      speechUnlocked: false,
+      iosKeepAlive: null
+    };
+
+    // Sblocca sintesi vocale su Safari iOS/iPadOS al primo tocco
+    function unlockIOSSpeech() {
+      if (!('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        u.rate = 1;
+        window.speechSynthesis.speak(u);
+        state.speechUnlocked = true;
+      } catch (e) {}
+    }
+
+    async function detectLocalEngines() {
+      const statusEl = document.getElementById('engineStatusText');
+      try {
+        if ('LanguageModel' in self) {
+          const avail = await LanguageModel.availability();
+          if (avail === 'available' || avail === 'downloadable') state.chromeAIAvailable = true;
+        }
+      } catch (e) {}
+      statusEl.textContent = state.chromeAIAvailable
+        ? 'Chrome IA + Motore Grafico Attivi'
+        : 'Motore Semantico-Grafico Offline Attivo';
+    }
+    detectLocalEngines();
+
+    // Lettura PDF/TXT
+    async function handleFileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const status = document.getElementById('fileStatus');
+      status.textContent = `Lettura di "${file.name}"...`;
+      try {
+        if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+          const buf = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+          let txt = '';
+          const pages = Math.min(pdf.numPages, 25);
+          for (let i = 1; i <= pages; i++) {
+            const p = await pdf.getPage(i);
+            const c = await p.getTextContent();
+            txt += c.items.map(it => it.str).join(' ') + '\n\n';
+          }
+          document.getElementById('sourceTextarea').value = txt.trim();
+          status.textContent = `✓ Estratte ${pages} pagine da "${file.name}".`;
+        } else {
+          const txt = await file.text();
+          document.getElementById('sourceTextarea').value = txt.trim();
+          status.textContent = `✓ Caricato "${file.name}".`;
+        }
+      } catch (e) {
+        status.textContent = 'Errore lettura file. Incolla il testo nella casella.';
+      }
+    }
+
+    function setProgress(pct, label) {
+      const box = document.getElementById('generationProgress');
+      box.classList.remove('hidden');
+      document.getElementById('progressBar').style.width = pct + '%';
+      document.getElementById('progressPercent').textContent = pct + '%';
+      document.getElementById('progressLabel').textContent = label;
+    }
+
+    async function startAutomaticLesson() {
+      unlockIOSSpeech();
+      const rawText = document.getElementById('sourceTextarea').value.trim();
+      if (!rawText) {
+        alert('Inserisci un testo, carica un PDF oppure premi "Prova Lezione Demo".');
+        return;
+      }
+      state.sourceDocument = rawText;
+      setProgress(40, 'Scomposizione concetti e creazione schemi...');
+      let steps = null;
+
+      if (state.chromeAIAvailable) {
+        try {
+          const s = await LanguageModel.create();
+          const res = await s.prompt(`Trasforma questo testo in 4-6 step JSON con campi title, spoken_text, bullets (array), flow_nodes (array), formula, diagram_query:\n${rawText.slice(0, 3200)}`);
+          s.destroy();
+          const cleaned = res.replace(/```json/gi, '').replace(/```/g, '').trim();
+          steps = JSON.parse(cleaned.slice(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1));
+        } catch (e) {}
+      }
+
+      if (!steps || !steps.length) {
+        steps = buildLocalSemanticLesson(rawText);
+      }
+
+      setProgress(80, 'Ricerca schemi visivi...');
+      await enrichStepsWithDiagrams(steps);
+      setProgress(100, 'Avvio lavagna...');
+      setTimeout(() => {
+        document.getElementById('generationProgress').classList.add('hidden');
+        closeInputModal();
+        loadLessonSteps(steps);
+      }, 250);
+    }
+
+    function buildLocalSemanticLesson(text) {
+      const paragraphs = text.split(/\n+/).map(p => p.trim()).filter(p => p.length > 25);
+      const chunks = paragraphs.length >= 2
+        ? paragraphs.slice(0, 6)
+        : (text.match(/[^.!?]+[.!?]+/g) || [text]).reduce((acc, s, i) => {
+            if (i % 2 === 0 && acc.length < 6) acc.push(s.trim());
+            else if (acc.length) acc[acc.length - 1] += ' ' + s.trim();
+            return acc;
+          }, []);
+
+      return chunks.map((chunk, idx) => {
+        const sentences = (chunk.match(/[^.!?]+[.!?]+/g) || [chunk]).map(s => s.trim());
+        const words = sentences[0].replace(/[^\wàèéìòùÀÈÉÌÒÙ\s-]/g, '').split(/\s+/).filter(w => w.length > 3);
+        const title = `${idx + 1}. ` + (words.slice(0, 5).join(' ') || `Concetto ${idx + 1}`);
+        const formulaMatch = chunk.match(/([A-Za-z0-9_]+\s*=\s*[A-Za-z0-9_+\-*/^().\s]+)/);
+        const parts = chunk.split(/(?:,|;|quindi|pertanto|->|→)/i).map(s => s.trim()).filter(s => s.length > 6 && s.length < 60);
+        return {
+          title,
+          spoken_text: sentences.slice(0, 3).join(' '),
+          bullets: sentences.slice(0, 3).map(s => s.length > 125 ? s.slice(0, 122) + '...' : s),
+          flow_nodes: parts.length >= 2 ? parts.slice(0, 4) : [],
+          formula: formulaMatch ? formulaMatch[0].trim() : '',
+          diagram_query: words.filter(w => w.length > 5).slice(0, 2).join(' ')
+        };
+      });
+    }
+
+    async function enrichStepsWithDiagrams(steps) {
+      for (let i = 0; i < Math.min(steps.length, 3); i++) {
+        const q = steps[i].diagram_query;
+        if (!q || q.length < 4) continue;
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 2000);
+          const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=filetype:bitmap|drawing+${encodeURIComponent(q + ' diagram')}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=650&format=json&origin=*`;
+          const res = await fetch(url, { signal: ctrl.signal });
+          clearTimeout(t);
+          const data = await res.json();
+          if (data.query?.pages) {
+            const page = Object.values(data.query.pages)[0];
+            if (page.imageinfo?.[0]?.thumburl) steps[i].image_url = page.imageinfo[0].thumburl;
+          }
+        } catch (e) {}
+      }
+    }
+
+    function loadLessonSteps(steps) {
+      stopSpeech();
+      state.steps = steps;
+      state.currentStepIndex = -1;
+      document.getElementById('cardsLayer').innerHTML = '';
+      document.getElementById('arrowsLayer').querySelectorAll('.dynamic-arrow').forEach(el => el.remove());
+      document.getElementById('subtitleBox').classList.remove('hidden');
+      state.isPlaying = true;
+      updatePlayButton();
+      playStep(0);
+    }
+
+    function getCardMetrics() {
+      const vw = window.innerWidth;
+      const isMobile = vw < 640;
+      const cardW = isMobile ? Math.min(340, vw - 36) : 440;
+      const cols = isMobile ? 1 : (vw < 1024 ? 2 : 3);
+      return { cardW, cols, gapX: isMobile ? 60 : 90, gapY: isMobile ? 420 : 450 };
+    }
+
+    function playStep(index) {
+      if (index < 0 || index >= state.steps.length) {
+        state.isPlaying = false;
+        updatePlayButton();
+        return;
+      }
+      state.currentStepIndex = index;
+      const step = state.steps[index];
+      document.getElementById('stepCounterBadge').textContent = `${index + 1}/${state.steps.length}`;
+      document.getElementById('subtitleText').textContent = step.spoken_text;
+
+      document.querySelectorAll('.step-card').forEach(c => c.classList.remove('active-card'));
+      let cardEl = document.getElementById(`step-card-${index}`);
+      if (!cardEl) cardEl = renderStepOnBoard(step, index);
+      cardEl.classList.add('active-card');
+
+      const cardW = parseFloat(cardEl.style.width);
+      const targetX = parseFloat(cardEl.style.left) + cardW / 2;
+      const targetY = parseFloat(cardEl.style.top) + 175;
+      const fitScale = Math.min(1.0, (window.innerWidth - 28) / cardW);
+      focusCameraOn(targetX, targetY, fitScale);
+
+      if (state.isPlaying) {
+        speakText(step.spoken_text, () => {
+          if (state.isPlaying && state.currentStepIndex === index) {
+            if (index + 1 < state.steps.length) playStep(index + 1);
+            else { state.isPlaying = false; updatePlayButton(); }
+          }
+        });
+      }
+    }
+
+    function renderStepOnBoard(step, index) {
+      const { cardW, cols, gapX, gapY } = getCardMetrics();
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      const x = 60 + col * (cardW + gapX);
+      const y = 110 + row * gapY;
+
+      const card = document.createElement('div');
+      card.id = `step-card-${index}`;
+      card.className = 'step-card absolute bg-white rounded-2xl border border-slate-200 shadow-lg p-4 opacity-0 scale-95';
+      card.style.width = `${cardW}px`;
+      card.style.left = `${x}px`;
+      card.style.top = `${y}px`;
+
+      let visualHTML = '';
+      if (step.flow_nodes?.length >= 2) {
+        visualHTML += `<div class="my-2.5 p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">` +
+          step.flow_nodes.map((n, i) => `
+            <div class="flex flex-col items-center">
+              <div class="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold text-center w-full">${escapeHTML(n)}</div>
+              ${i < step.flow_nodes.length - 1 ? '<div class="text-blue-500 font-bold text-xs my-0.5">↓</div>' : ''}
+            </div>`).join('') + `</div>`;
+      }
+      if (step.formula) {
+        const fid = `formula-${index}`;
+        visualHTML += `<div id="${fid}" class="my-2.5 p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl text-center text-indigo-950 text-xs overflow-x-auto"></div>`;
+        setTimeout(() => {
+          const el = document.getElementById(fid);
+          if (el && window.katex) {
+            try { katex.render(step.formula, el, { throwOnError: false, displayMode: true }); }
+            catch (e) { el.textContent = step.formula; }
+          }
+        }, 30);
+      }
+      if (step.image_url) {
+        visualHTML += `
+          <div class="relative my-2.5 rounded-xl overflow-hidden border border-slate-200 bg-white">
+            <img src="${step.image_url}" alt="${escapeHTML(step.title)}" class="w-full h-36 object-contain bg-white p-1" />
+            <div class="callout-pin absolute top-1/2 left-1/2 w-4 h-4 -ml-2 -mt-2 rounded-full bg-red-500/85 border-2 border-white"></div>
+          </div>`;
+      } else if (!step.flow_nodes?.length && !step.formula) {
+        visualHTML += `
+          <svg viewBox="0 0 360 85" class="w-full h-20 my-2 rounded-xl bg-slate-50 border border-slate-200/80">
+            <path d="M 20 65 Q 110 60, 170 20 T 340 50" fill="none" stroke="#2563eb" stroke-width="2.5" class="draw-arrow" />
+            <circle cx="170" cy="20" r="4.5" fill="#ef4444" class="callout-pin" />
+          </svg>`;
+      }
+
+      const bulletsHTML = (step.bullets || []).map(b => `
+        <li class="flex items-start gap-1.5 text-xs text-slate-700 leading-relaxed">
+          <span class="text-blue-600 font-bold">•</span><span>${escapeHTML(b)}</span>
+        </li>`).join('');
+
+      card.innerHTML = `
+        <div class="flex items-center justify-between mb-1.5 pb-1.5 border-b border-slate-100">
+          <span class="text-[10px] font-bold uppercase text-blue-600">Step ${index + 1}</span>
+          <span class="text-[10px] text-slate-400">Lavagna IA</span>
+        </div>
+        <h3 class="text-sm sm:text-base font-bold text-slate-900 mb-1.5">${escapeHTML(step.title)}</h3>
+        ${visualHTML}
+        <ul class="space-y-1 mt-2">${bulletsHTML}</ul>
+      `;
+
+      document.getElementById('cardsLayer').appendChild(card);
+      requestAnimationFrame(() => card.classList.remove('opacity-0', 'scale-95'));
+      if (index > 0) drawConnectorArrow(index - 1, index);
+      return card;
+    }
+
+    function drawConnectorArrow(fromIdx, toIdx) {
+      const a = document.getElementById(`step-card-${fromIdx}`);
+      const b = document.getElementById(`step-card-${toIdx}`);
+      if (!a || !b) return;
+      const x1 = parseFloat(a.style.left) + parseFloat(a.style.width) / 2;
+      const y1 = parseFloat(a.style.top) + 140;
+      const x2 = parseFloat(b.style.left) + parseFloat(b.style.width) / 2;
+      const y2 = parseFloat(b.style.top) + 20;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', `M ${x1} ${y1} Q ${(x1 + x2) / 2} ${(y1 + y2) / 2}, ${x2} ${y2}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', '#3b82f6');
+      path.setAttribute('stroke-width', '2.5');
+      path.setAttribute('marker-end', 'url(#arrowhead)');
+      path.setAttribute('class', 'draw-arrow dynamic-arrow');
+      document.getElementById('arrowsLayer').appendChild(path);
+    }
+
+    // Sintesi Vocale compatibile con Safari iOS/iPadOS
+    function speakText(text, onComplete) {
+      stopSpeech();
+      if (!('speechSynthesis' in window)) {
+        setTimeout(onComplete, 4000);
+        return;
+      }
+      const sentences = (text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text]).map(s => s.trim()).filter(Boolean);
+      const voices = window.speechSynthesis.getVoices();
+      const itVoice = voices.find(v => v.lang.startsWith('it')) || null;
+      let idx = 0;
+
+      // Evita che Safari iOS metta in pausa automaticamente la voce lunga
+      state.iosKeepAlive = setInterval(() => {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      }, 3500);
+
+      function nextUtterance() {
+        if (!state.isPlaying) { clearInterval(state.iosKeepAlive); return; }
+        if (idx >= sentences.length) {
+          clearInterval(state.iosKeepAlive);
+          if (onComplete) onComplete();
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(sentences[idx]);
+        if (itVoice) utter.voice = itVoice;
+        utter.lang = 'it-IT';
+        utter.rate = 1.02;
+
+        let done = false;
+        const timer = setTimeout(() => {
+          if (!done) { done = true; idx++; nextUtterance(); }
+        }, Math.max(3800, sentences[idx].length * 105));
+
+        utter.onend = utter.onerror = () => {
+          if (!done) { done = true; clearTimeout(timer); idx++; nextUtterance(); }
+        };
+        window.speechSynthesis.speak(utter);
+      }
+      nextUtterance();
+    }
+
+    function stopSpeech() {
+      if (state.iosKeepAlive) clearInterval(state.iosKeepAlive);
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function togglePlayPause() {
+      unlockIOSSpeech();
+      if (!state.steps.length) { loadDemoLesson(); return; }
+      state.isPlaying = !state.isPlaying;
+      updatePlayButton();
+      if (state.isPlaying) playStep(Math.max(0, state.currentStepIndex));
+      else stopSpeech();
+    }
+
+    function updatePlayButton() {
+      document.getElementById('btnPlayPause').textContent = state.isPlaying ? '⏸ Pausa' : '▶ Riprendi';
+    }
+    function prevStep() { unlockIOSSpeech(); if (state.currentStepIndex > 0) playStep(state.currentStepIndex - 1); }
+    function nextStep() { unlockIOSSpeech(); if (state.currentStepIndex + 1 < state.steps.length) playStep(state.currentStepIndex + 1); }
+
+    // Domanda Utente
+    function openAskModal() {
+      state.isPlaying = false; updatePlayButton(); stopSpeech();
+      document.getElementById('askModal').classList.remove('hidden');
+    }
+    function closeAskModal() { document.getElementById('askModal').classList.add('hidden'); }
+    function startVoiceQuestion() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { alert('Dettatura vocale: usa il tasto microfono della tastiera iPhone/iPad.'); return; }
+      const r = new SR(); r.lang = 'it-IT';
+      r.onresult = e => { document.getElementById('questionInput').value = e.results[0][0].transcript; };
+      r.start();
+    }
+    function submitQuestion() {
+      unlockIOSSpeech();
+      const q = document.getElementById('questionInput').value.trim();
+      if (!q) return;
+      closeAskModal();
+      const cur = state.steps[state.currentStepIndex] || { title: 'Argomento', spoken_text: '' };
+      const kw = q.toLowerCase().split(/\s+/).filter(w => w.length > 3);
+      const sents = (state.sourceDocument || cur.spoken_text).match(/[^.!?]+[.!?]+/g) || [cur.spoken_text];
+      const match = sents.find(s => kw.some(k => s.toLowerCase().includes(k))) || cur.spoken_text;
+      const ans = `Su "${cur.title}": ${match.trim()}`;
+
+      const parent = document.getElementById(`step-card-${state.currentStepIndex}`);
+      if (parent) {
+        const note = document.createElement('div');
+        note.className = 'step-card absolute w-[290px] bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 shadow-xl z-20';
+        note.style.left = `${parseFloat(parent.style.left) + 20}px`;
+        note.style.top = `${parseFloat(parent.style.top) + 310}px`;
+        note.innerHTML = `<div class="text-[10px] font-bold text-amber-800 uppercase">💡 Risposta</div><p class="text-xs font-semibold my-1">"${escapeHTML(q)}"</p><p class="text-xs text-slate-700">${escapeHTML(ans)}</p>`;
+        document.getElementById('cardsLayer').appendChild(note);
+        focusCameraOn(parseFloat(note.style.left) + 145, parseFloat(note.style.top) + 70, 0.95);
+      }
+      document.getElementById('subtitleText').textContent = ans;
+      state.isPlaying = true; updatePlayButton();
+      speakText(ans, () => { state.isPlaying = false; updatePlayButton(); });
+      document.getElementById('questionInput').value = '';
+    }
+
+    // Touch Pan, Pinch-to-Zoom & Disegno (iPad / iPhone / Desktop)
+    const viewport = document.getElementById('viewport');
+    const boardWorld = document.getElementById('boardWorld');
+
+    function updateBoardTransform() {
+      boardWorld.style.transform = `translate(${state.camera.x}px, ${state.camera.y}px) scale(${state.camera.scale})`;
+    }
+    function focusCameraOn(wx, wy, scale = 0.95) {
+      state.camera.scale = scale;
+      state.camera.x = viewport.clientWidth / 2 - wx * scale;
+      state.camera.y = viewport.clientHeight / 2 - wy * scale + 25;
+      boardWorld.style.transition = 'transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)';
+      updateBoardTransform();
+      setTimeout(() => { boardWorld.style.transition = 'none'; }, 680);
+    }
+    function zoomBy(d) {
+      state.camera.scale = Math.min(2.2, Math.max(0.35, state.camera.scale + d));
+      updateBoardTransform();
+    }
+    function resetCamera() { focusCameraOn(240, 260, 0.85); }
+
+    function setTool(t) {
+      state.tool = t;
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('bg-blue-50', 'text-blue-700'));
+      const btn = document.getElementById('tool' + t.charAt(0).toUpperCase() + t.slice(1));
+      if (btn) btn.classList.add('bg-blue-50', 'text-blue-700');
+      document.getElementById('laserDot').style.display = t === 'laser' ? 'block' : 'none';
+    }
+
+    viewport.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      viewport.setPointerCapture(e.pointerId);
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (state.pointers.size === 1) {
+        if (state.tool === 'pan') {
+          state.dragStart = { x: e.clientX - state.camera.x, y: e.clientY - state.camera.y };
+        } else if (state.tool === 'pen') {
+          const pt = screenToWorld(e.clientX, e.clientY);
+          const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+          poly.setAttribute('fill', 'none');
+          poly.setAttribute('stroke', '#ef4444');
+          poly.setAttribute('stroke-width', '3.5');
+          poly.setAttribute('stroke-linecap', 'round');
+          poly.setAttribute('points', `${pt.x},${pt.y}`);
+          document.getElementById('userDrawLayer').appendChild(poly);
+          state.currentPolyline = poly;
+        }
+      } else if (state.pointers.size === 2) {
+        state.currentPolyline = null;
+        const pts = Array.from(state.pointers.values());
+        state.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
+    });
+
+    viewport.addEventListener('pointermove', (e) => {
+      if (state.tool === 'laser') {
+        const dot = document.getElementById('laserDot');
+        dot.style.left = e.clientX + 'px';
+        dot.style.top = e.clientY + 'px';
+      }
+      if (!state.pointers.has(e.pointerId)) return;
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (state.pointers.size === 2) {
+        const pts = Array.from(state.pointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (state.lastPinchDist) {
+          const delta = (dist - state.lastPinchDist) * 0.004;
+          zoomBy(delta);
+        }
+        state.lastPinchDist = dist;
+      } else if (state.pointers.size === 1) {
+        if (state.tool === 'pan') {
+          state.camera.x = e.clientX - state.dragStart.x;
+          state.camera.y = e.clientY - state.dragStart.y;
+          updateBoardTransform();
+        } else if (state.tool === 'pen' && state.currentPolyline) {
+          const pt = screenToWorld(e.clientX, e.clientY);
+          state.currentPolyline.setAttribute('points', `${state.currentPolyline.getAttribute('points')} ${pt.x},${pt.y}`);
+        }
+      }
+    });
+
+    function endPointer(e) {
+      state.pointers.delete(e.pointerId);
+      if (state.pointers.size < 2) state.lastPinchDist = null;
+      if (state.pointers.size === 0) state.currentPolyline = null;
+    }
+    viewport.addEventListener('pointerup', endPointer);
+    viewport.addEventListener('pointercancel', endPointer);
+
+    function screenToWorld(cx, cy) {
+      const r = viewport.getBoundingClientRect();
+      return { x: (cx - r.left - state.camera.x) / state.camera.scale, y: (cy - r.top - state.camera.y) / state.camera.scale };
+    }
+    function clearUserDrawings() { document.getElementById('userDrawLayer').innerHTML = ''; }
+    function openInputModal() { document.getElementById('inputModal').classList.remove('hidden'); }
+    function closeInputModal() { document.getElementById('inputModal').classList.add('hidden'); }
+    function escapeHTML(s) { return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
+
+    function loadDemoLesson() {
+      unlockIOSSpeech();
+      closeInputModal();
+      const demo = [
+        {
+          title: '1. Potenziale di Riposo (-70 mV)',
+          spoken_text: 'A riposo la membrana del neurone mantiene una carica interna negativa di meno settanta millivolt grazie alla pompa sodio-potassio.',
+          formula: 'V_m = -70\\text{ mV} \\quad (3\\text{ Na}^+_{\\text{out}} / 2\\text{ K}^+_{\\text{in}})',
+          bullets: ['Interno negativo, esterno positivo.', 'Pompa ATPasi mantiene i gradienti ionici.'],
+          diagram_query: 'action potential'
+        },
+        {
+          title: '2. Depolarizzazione Rapida',
+          spoken_text: 'Superata la soglia di meno cinquantacinque millivolt, si aprono i canali del sodio e gli ioni positivi entrano portando il potenziale a più trenta millivolt.',
+          flow_nodes: ['Soglia (-55 mV)', 'Apertura canali Na+', 'Picco (+30 mV)'],
+          bullets: ['Risposta tutto-o-nulla.', 'Ingresso massivo di ioni sodio.']
+        },
+        {
+          title: '3. Ripolarizzazione',
+          spoken_text: 'Al picco si chiudono i canali del sodio e si aprono quelli del potassio, riportando la membrana al valore di riposo.',
+          flow_nodes: ['Inattivazione Na+', 'Uscita ioni K+', 'Ritorno a -70 mV'],
+          bullets: ['Il periodo refrattario impedisce il reflusso.', 'Ripristino tramite pompa sodio-potassio.']
+        }
+      ];
+      state.sourceDocument = demo.map(d => d.title + '. ' + d.spoken_text).join('\n');
+      enrichStepsWithDiagrams(demo).then(() => loadLessonSteps(demo));
+    }
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+  </script>
+</body>
+</html>
